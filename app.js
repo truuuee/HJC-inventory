@@ -380,6 +380,16 @@
       if (column === 'no' || column === 'store_stock') {
         return (Number(valA || 0) - Number(valB || 0)) * factor;
       }
+
+      if (column === 'consumer_price') {
+        const effA = getEffectiveConsumerPrice(a);
+        const effB = getEffectiveConsumerPrice(b);
+        // 가격 미등록(0) 항목은 정렬 시 항상 아래쪽으로 배치
+        if (effA === 0 && effB === 0) return 0;
+        if (effA === 0) return 1;
+        if (effB === 0) return -1;
+        return (effA - effB) * factor;
+      }
       
       if (column === 'hq_stock') {
         const orderA = valA === 'O' ? 1 : 0;
@@ -393,6 +403,39 @@
 
       return String(valA || '').localeCompare(String(valB || ''), 'ko') * factor;
     });
+  }
+
+  function getEffectiveConsumerPrice(item) {
+    if (!item) return 0;
+    const base = Number(item.consumer_price || 0);
+    const sale = Number(item.sale_price || 0);
+    if (sale > 0 && base > 0 && sale < base) return sale;
+    return base > 0 ? base : 0;
+  }
+
+  function formatConsumerPriceHtml(item) {
+    const base = Number(item.consumer_price || 0);
+    const sale = Number(item.sale_price || 0);
+    if (base <= 0) {
+      return `<span class="price-empty">-</span>`;
+    }
+    if (sale > 0 && sale < base) {
+      const pct = Math.max(1, Math.round((1 - sale / base) * 100));
+      return `
+        <div class="price-wrap clickable-copy" data-copy="${sale}" title="행사 소비자가 복사 (${sale.toLocaleString()}원)">
+          <span class="price-orig">${base.toLocaleString()}원</span>
+          <span class="price-sale-row">
+            <span class="price-sale">${sale.toLocaleString()}원</span>
+            <span class="price-pct">${pct}%</span>
+          </span>
+        </div>
+      `;
+    }
+    return `
+      <span class="price-normal clickable-copy" data-copy="${base}" title="소비자가 복사 (${base.toLocaleString()}원)">
+        ${base.toLocaleString()}원
+      </span>
+    `;
   }
 
   // Render Table
@@ -451,6 +494,9 @@
         ? `<span class="loc-badge">${escapeHtml(item.location)}</span>`
         : `<span style="color:var(--text-dim);">-</span>`;
 
+      // Consumer Price
+      const priceHtml = formatConsumerPriceHtml(item);
+
       // Portal Flags (EOL / Hidden)
       const flagBadges = [];
       if (item.hq_eol) {
@@ -479,6 +525,7 @@
               ${highlightedBarcode}
             </span>
           </td>
+          <td class="col-price">${priceHtml}</td>
           <td class="col-store-stock">${storeStockBadge}</td>
           <td class="col-hq-stock">${hqStockBadge}</td>
           <td class="col-loc">${locHtml}</td>
@@ -738,6 +785,8 @@
       '상품코드(현재고조회)',
       '상품명(현재고조회)',
       '바코드(현재고조회)',
+      '소비자가(정가)',
+      '행사소비자가',
       '매장재고',
       '본사재고',
       '로케이션',
@@ -750,11 +799,15 @@
       if (item.hq_eol) flags.push('단종');
       if (item.hq_hidden) flags.push('숨김');
       const flagText = flags.length > 0 ? flags.join('/') : '-';
+      const basePrice = Number(item.consumer_price || 0);
+      const salePrice = Number(item.sale_price || 0);
       return [
         idx + 1,
         `"${(item.product_code || '').replace(/"/g, '""')}"`,
         `"${(getDisplayName(item) || '').replace(/"/g, '""')}"`,
         `"${(item.barcode || '').replace(/"/g, '""')}"`,
+        basePrice > 0 ? basePrice : '',
+        (salePrice > 0 && salePrice < basePrice) ? salePrice : '',
         item.store_stock,
         item.hq_stock_text,
         `"${(item.location || '-').replace(/"/g, '""')}"`,
