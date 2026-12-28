@@ -14,6 +14,7 @@
   let currentSort = { column: 'no', direction: 'asc' };
   let currentCategory = 'all';
   let currentStatus = 'all';
+  let currentPortalFlag = 'all';
   let searchQuery = '';
 
   // DOM Elements
@@ -309,13 +310,25 @@
         if (currentStatus === 'out-of-stock' && (item.store_stock > 0 || item.hq_stock === 'O')) return false;
       }
 
-      // 3. Search Query Filter (Matches display_name, product_name, code, barcode, aliases, and synonyms)
+      // 2-2. Portal Flag Filter (Normal / EOL / Hidden)
+      if (currentPortalFlag !== 'all') {
+        const isEol = Boolean(item.hq_eol);
+        const isHidden = Boolean(item.hq_hidden);
+        if (currentPortalFlag === 'normal' && (isEol || isHidden)) return false;
+        if (currentPortalFlag === 'eol' && !isEol) return false;
+        if (currentPortalFlag === 'hidden' && !isHidden) return false;
+      }
+
+      // 3. Search Query Filter (Matches display_name, product_name, code, barcode, aliases, flags, and synonyms)
       if (rawTokens.length > 0) {
         const dName = getDisplayName(item).toLowerCase();
         const pName = (item.product_name || '').toLowerCase();
         const pCode = (item.product_code || '').toLowerCase();
         const barcode = (item.barcode || '').toLowerCase();
-        const aliases = (item.aliases || []).map(a => String(a).toLowerCase());
+        const flagTokens = [];
+        if (item.hq_eol) flagTokens.push('단종', 'eol');
+        if (item.hq_hidden) flagTokens.push('숨김', 'hidden');
+        const aliases = [...(item.aliases || []).map(a => String(a).toLowerCase()), ...flagTokens];
         const aliasStr = aliases.join(' ');
 
         // 공백 제거 문자열 (예: 'rpha 11' vs 'rpha11')
@@ -438,8 +451,18 @@
         ? `<span class="loc-badge">${escapeHtml(item.location)}</span>`
         : `<span style="color:var(--text-dim);">-</span>`;
 
+      // Portal Flags (EOL / Hidden)
+      const flagBadges = [];
+      if (item.hq_eol) {
+        flagBadges.push(`<span class="hq-flag-badge flag-eol" title="본사 단종 품목">단종</span>`);
+      }
+      if (item.hq_hidden) {
+        flagBadges.push(`<span class="hq-flag-badge flag-hidden" title="본사 숨김 품목">숨김</span>`);
+      }
+      const flagHtml = flagBadges.length > 0 ? `<span class="hq-flag-group">${flagBadges.join('')}</span>` : '';
+
       return `
-        <tr>
+        <tr class="${item.hq_eol || item.hq_hidden ? 'row-flagged' : ''}">
           <td class="col-no">${rowNo}</td>
           <td class="col-pcode">
             <span class="clickable-copy" data-copy="${escapeHtml(item.product_code)}" title="클릭하여 복사">
@@ -449,7 +472,7 @@
           <td class="col-name">
             <span class="clickable-copy" data-copy="${escapeHtml(displayName)}" title="클릭하여 복사">
               ${highlightedName}
-            </span>
+            </span>${flagHtml}
           </td>
           <td class="col-barcode">
             <span class="clickable-copy" data-copy="${escapeHtml(item.barcode)}" title="클릭하여 복사">
@@ -578,6 +601,19 @@
       });
     }
 
+    // Portal Flag Filter Chips
+    const portalFlagChips = document.getElementById('portalFlagChips');
+    if (portalFlagChips) {
+      portalFlagChips.addEventListener('click', (e) => {
+        const btn = e.target.closest('.chip');
+        if (!btn) return;
+        portalFlagChips.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+        btn.classList.add('active');
+        currentPortalFlag = btn.getAttribute('data-flag');
+        applyFilters();
+      });
+    }
+
     // Page Size Select
     pageSizeSelect.addEventListener('change', (e) => {
       pageSize = e.target.value;
@@ -674,9 +710,11 @@
       clearSearchBtn.classList.remove('visible');
       currentCategory = 'all';
       currentStatus = 'all';
+      currentPortalFlag = 'all';
       
       document.querySelectorAll('#categoryChips .chip').forEach(c => c.classList.toggle('active', c.dataset.cat === 'all'));
       document.querySelectorAll('#statusChips .chip').forEach(c => c.classList.toggle('active', c.dataset.status === 'all'));
+      document.querySelectorAll('#portalFlagChips .chip').forEach(c => c.classList.toggle('active', c.dataset.flag === 'all'));
 
       applyFilters();
     });
@@ -703,19 +741,27 @@
       '매장재고',
       '본사재고',
       '로케이션',
-      '상태'
+      '상태',
+      '본사구분'
     ];
 
-    const rows = filteredItems.map((item, idx) => [
-      idx + 1,
-      `"${(item.product_code || '').replace(/"/g, '""')}"`,
-      `"${(getDisplayName(item) || '').replace(/"/g, '""')}"`,
-      `"${(item.barcode || '').replace(/"/g, '""')}"`,
-      item.store_stock,
-      item.hq_stock_text,
-      `"${(item.location || '-').replace(/"/g, '""')}"`,
-      `"${(item.status || '').replace(/"/g, '""')}"`
-    ]);
+    const rows = filteredItems.map((item, idx) => {
+      const flags = [];
+      if (item.hq_eol) flags.push('단종');
+      if (item.hq_hidden) flags.push('숨김');
+      const flagText = flags.length > 0 ? flags.join('/') : '-';
+      return [
+        idx + 1,
+        `"${(item.product_code || '').replace(/"/g, '""')}"`,
+        `"${(getDisplayName(item) || '').replace(/"/g, '""')}"`,
+        `"${(item.barcode || '').replace(/"/g, '""')}"`,
+        item.store_stock,
+        item.hq_stock_text,
+        `"${(item.location || '-').replace(/"/g, '""')}"`,
+        `"${(item.status || '').replace(/"/g, '""')}"`,
+        `"${flagText}"`
+      ];
+    });
 
     const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
